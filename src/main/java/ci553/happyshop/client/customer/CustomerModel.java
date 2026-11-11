@@ -1,5 +1,7 @@
 package ci553.happyshop.client.customer;
 
+import ci553.happyshop.catalogue.exception.ExcessiveOrderQuantityException; //importing the exceptions
+import ci553.happyshop.catalogue.exception.UnderMinimumPaymentException;  //importing the exceptions
 import ci553.happyshop.catalogue.Order;
 import ci553.happyshop.catalogue.Product;
 import ci553.happyshop.catalogue.Trolley;
@@ -20,38 +22,42 @@ import java.util.Map;
 public class CustomerModel {
     public CustomerView cusView; //part of MVC
     private DatabaseRW databaseRW; //Interface type, not specific implementation
-                                  //Benefits: Flexibility: Easily change the database implementation.
+    //Benefits: Flexibility: Easily change the database implementation.
 
-    private Product searchResult =null; // product found from search
+    private RemoveProductNotifier notifier = new RemoveProductNotifier(); // Removes the notifier so my own can be added
+    private Product searchResult = null; // product found from search
     private Trolley trolley = new OrganisedTrolley();
 
     // Data passed to CustomerView for UI updates (including search, trolley and receipt page)
     private String searchResultImageName = "imageHolder.jpg";
-                    // Image file name representing the current search result.
-                    // - Product image if a product is found
-                   // - Default placeholder image otherwise
+    // Image file name representing the current search result.
+    // - Product image if a product is found
+    // - Default placeholder image otherwise
     private String searchResultProductText = "No product has been searched yet";
-                  // Textual representation of the product from the search result.
-                  // - Shows product details (e.g. "0001, 40-inch TV, ...") if found
-                 // - Otherwise shows a status message
+    // Textual representation of the product from the search result.
+    // - Shows product details (e.g. "0001, 40-inch TV, ...") if found
+    // - Otherwise shows a status message
     private String trolleyContentsText = "";
-                 // Textual representation of current trolley contents,
-                 // used for display in the Trolley page
+    // Textual representation of current trolley contents,
+    // used for display in the Trolley page
     private String receiptContentsText = "";
-                 // Textual representation of the generated receipt after checkout,
-                // used for display in the Receipt page
+    // Textual representation of the generated receipt after checkout,
+    // used for display in the Receipt page
 
     // Dependency Injection via constructor
-    public CustomerModel(DatabaseRW databaseRW){
+    public CustomerModel(DatabaseRW databaseRW) {
         this.databaseRW = databaseRW;
     }
 
     //SELECT productID, description, image, unitPrice,inStock quantity
-    void search(){
+    void search() {
+        // LINK THE VIEW TO THE NOTIFIER SO IT DOESN'T CRASH WHEN CHECKING OUT
+        notifier.cusView = this.cusView;
+
         String productId = cusView.tfId.getText().trim();
-        if(!productId.isEmpty()){
+        if (!productId.isEmpty()) {
             searchResult = databaseRW.searchProductById(productId); //search database
-            if(searchResult != null && searchResult.getStockQuantity()>0){
+            if (searchResult != null && searchResult.getStockQuantity() > 0) {
                 double unitPrice = searchResult.getUnitPrice();
                 String description = searchResult.getProductDescription();
                 int stock = searchResult.getStockQuantity();
@@ -60,84 +66,93 @@ public class CustomerModel {
                 String quantityInfo = stock < 100 ? String.format("\n%d units left.", stock) : "";
                 searchResultProductText = baseInfo + quantityInfo;
                 System.out.println(searchResultProductText);
-            }
-            else{
-                searchResult =null;
+            } else {
+                searchResult = null;
                 searchResultProductText = "No Product was found with ID " + productId;
                 System.out.println("No Product was found with ID " + productId);
             }
-        }else{
-            searchResult =null;
+        } else {
+            searchResult = null;
             searchResultProductText = "Please type ProductID";
             System.out.println("Please type ProductID.");
         }
         updateView();
     }
 
-    void addToTrolley(){
-        if(searchResult != null){
+    void addToTrolley() {
+        if (searchResult != null) {
             // Add the selected product to the trolley.
             // Currently this simply appends the product to the end of the list.
             // TODO: Improve the organisation of the trolley (see class Trolley).
             trolley.addProduct(searchResult);
             // Build a formatted string so the trolley contents can be displayed in the UI
             trolleyContentsText = ProductListFormatter.buildString(trolley.getProducts());
-        }
-        else{
+        } else {
             searchResultProductText = "Please search and get an available product before adding to trolley";
             System.out.println("must search and get an available product before add to trolley");
         }
-        receiptContentsText =""; // Clear receipt to switch back to trolleyPage (receipt shows only when not empty)
+        receiptContentsText = ""; // Clear receipt to switch back to trolleyPage (receipt shows only when not empty)
         updateView();
     }
 
-    public void checkOut()  {
-        if(!trolley.getProducts().isEmpty()){
-            // Group the products in the trolley by productId to optimize stock checking
-            // Check the database for sufficient stock for all products in the trolley.
-            // If any products are insufficient, the update will be rolled back.
-            // If all products are sufficient, the database will be updated, and insufficientProducts will be empty.
-            // Note: If the trolley is already organized (merged and sorted), grouping is unnecessary.
-            ArrayList<Product> groupedProducts= groupProductsById(trolley.getProducts());
-            ArrayList<Product> insufficientProducts= databaseRW.purchaseStocks(groupedProducts);
+    public void checkOut() {
+        if (!trolley.getProducts().isEmpty()) {
 
-            if(insufficientProducts.isEmpty()){ // If stock is sufficient for all products
-                //get OrderHub and tell it to make a new Order
-                OrderHub orderHub =OrderHub.getOrderHub();
-                Order theOrder = orderHub.newOrder(trolley.getProducts());
-                trolley.clear();
-                trolleyContentsText ="";
-                searchResult = null;
-                searchResultProductText ="Thank you for shopping with us.";
-                receiptContentsText = String.format(
-                        "Order_ID: %s\nOrdered_Date_Time: %s\n%s",
-                        theOrder.getOrderId(),
-                        theOrder.getOrderedDateTime(),
-                        ProductListFormatter.buildString(theOrder.getProductList())
-                );
-                System.out.println(receiptContentsText);
-            }
-            else{ // Some products have insufficient stock — build an error message to inform the customer
-                StringBuilder errorMsg = new StringBuilder();
-                for(Product p : insufficientProducts){
-                    errorMsg.append("\u2022 "+ p.getProductId()).append(", ")
-                            .append(p.getProductDescription()).append(" (Only ")
-                            .append(p.getStockQuantity()).append(" available, ")
-                            .append(p.getOrderedQuantity()).append(" requested)\n");
+            try {
+                // 1. Run the validation checks BEFORE attempting to buy anything
+                validateTrolley(trolley);
+
+                // Group the products in the trolley by productId to optimize stock checking
+                ArrayList<Product> groupedProducts = groupProductsById(trolley.getProducts());
+                ArrayList<Product> insufficientProducts = databaseRW.purchaseStocks(groupedProducts);
+
+                if (insufficientProducts.isEmpty()) { // If stock is sufficient for all products
+                    //get OrderHub and tell it to make a new Order
+                    OrderHub orderHub = OrderHub.getOrderHub();
+                    Order theOrder = orderHub.newOrder(trolley.getProducts());
+                    trolley.clear();
+                    notifier.closeNotifierWindow(); // closes error window
+                    trolleyContentsText = "";
+                    searchResult = null;
+                    searchResultProductText = "Thank you for shopping with us.";
+                    receiptContentsText = String.format(
+                            "Order_ID: %s\nOrdered_Date_Time: %s\n%s",
+                            theOrder.getOrderId(),
+                            theOrder.getOrderedDateTime(),
+                            ProductListFormatter.buildString(theOrder.getProductList())
+                    );
+                    System.out.println(receiptContentsText);
+                } else { // Some products have insufficient stock
+                    StringBuilder errorMsg = new StringBuilder();
+                    for (Product p : insufficientProducts) {
+                        errorMsg.append("\u2022 " + p.getProductId()).append(", ")
+                                .append(p.getProductDescription()).append(" (Only ")
+                                .append(p.getStockQuantity()).append(" available, ")
+                                .append(p.getOrderedQuantity()).append(" requested)\n");
+                    }
+                    searchResult = null;
+
+                    // Remove products with insufficient stock from the trolley
+                    for (Product insufficient : insufficientProducts) {
+                        trolley.getProducts().removeIf(item -> item.getProductId().equals(insufficient.getProductId()));
+                    }
+
+                    // Trigger the message window
+                    notifier.showRemovalMsg("Checkout failed due to insufficient stock:\n" + errorMsg.toString());
+
+                    // Update the trolley display text
+                    trolleyContentsText = ProductListFormatter.buildString(trolley.getProducts());
+
+                    System.out.println("stock is not enough. Insufficient items removed.");
                 }
-                searchResult =null;
 
-                //TODO
-                // Add the following logic here:
-                // 1. Remove products with insufficient stock from the trolley.
-                // 2. Trigger a message window to notify the customer about the insufficient stock, rather than directly changing displayLaSearchResult.
-                //You can use the provided RemoveProductNotifier class and its showRemovalMsg method for this purpose.
-                //remember close the message window where appropriate (using method closeNotifierWindow() of RemoveProductNotifier class)
-                searchResultProductText = "Checkout failed due to insufficient stock for the following products:\n" + errorMsg.toString();
-                System.out.println("stock is not enough");
+            } catch (UnderMinimumPaymentException | ExcessiveOrderQuantityException e) {
+                // 2. Catch the custom exceptions and display them in the popup UI
+                notifier.showRemovalMsg("Checkout Blocked:\n" + e.getMessage());
+                System.out.println(e.getMessage());
             }
-        }
-        else{
+
+        } else {
             trolleyContentsText = "Your trolley is empty";
             System.out.println("Your trolley is empty");
         }
@@ -157,39 +172,71 @@ public class CustomerModel {
                 existing.setOrderedQuantity(existing.getOrderedQuantity() + p.getOrderedQuantity());
             } else {
                 // Make a shallow copy to avoid modifying the original
-                grouped.put(id,new Product(p.getProductId(),p.getProductDescription(),
-                        p.getProductImageName(),p.getUnitPrice(),p.getOrderedQuantity(),p.getStockQuantity()));
+                grouped.put(id, new Product(p.getProductId(), p.getProductDescription(),
+                        p.getProductImageName(), p.getUnitPrice(), p.getOrderedQuantity(), p.getStockQuantity()));
             }
         }
         return new ArrayList<>(grouped.values());
     }
 
-    void cancel(){
+    /**
+     * Checks the trolley against the shop's business rules before checkout.
+     * Throws custom runtime exceptions if rules are violated.
+     */
+    private void validateTrolley(Trolley trolley) {
+        double totalPrice = 0.0;
+
+        for (Product p : trolley.getProducts()) {
+            // Check Rule 1: Maximum quantity limit (50)
+            if (p.getOrderedQuantity() > 50) {
+                throw new ExcessiveOrderQuantityException(
+                        "You cannot buy more than 50 of a single item"
+                                + p.getOrderedQuantity() + " units of " + p.getProductDescription() + "."
+                );
+            }
+
+            // Add this product's cost to the total price
+            totalPrice += (p.getUnitPrice() * p.getOrderedQuantity());
+        }
+
+        // TEMPORARY TEST OVERRIDE to add an item under £5
+        //totalPrice = 2.50;
+
+        // Check Rule 2: Minimum payment limit (£5)
+        if (totalPrice < 5.0) {
+            throw new UnderMinimumPaymentException(
+                    String.format("Minimum order is £5.00. Your current total is only £%.2f.", totalPrice)
+            );
+        }
+    }
+
+    void cancel() {
         trolley.clear();
-        trolleyContentsText ="";
+        trolleyContentsText = "";
+        notifier.closeNotifierWindow(); // Closes the popup if the user cancels
         updateView();
     }
-    void closeReceipt(){
-        receiptContentsText ="";
+
+    void closeReceipt() {
+        receiptContentsText = "";
     }
 
     void updateView() {
-        if(searchResult != null){
+        if (searchResult != null) {
             searchResultImageName = searchResult.getProductImageName();
             String relativeImageUrl = StorageLocation.imageFolder + searchResultImageName; //relative file path, eg images/0001.jpg
             // Get the full absolute path to the image
             Path imageFullPath = Paths.get(relativeImageUrl).toAbsolutePath();
             searchResultImageName = imageFullPath.toUri().toString(); //get the image full Uri then convert to String
             System.out.println("Image absolute path: " + imageFullPath); // Debugging to ensure path is correct
-        }
-        else{
+        } else {
             searchResultImageName = "imageHolder.jpg";
         }
         cusView.update(searchResultImageName, searchResultProductText, trolleyContentsText, receiptContentsText);
     }
-     // extra notes:
-     //Path.toUri(): Converts a Path object (a file or a directory path) to a URI object.
-     //File.toURI(): Converts a File object (a file on the filesystem) to a URI object
+    // extra notes:
+    //Path.toUri(): Converts a Path object (a file or a directory path) to a URI object.
+    //File.toURI(): Converts a File object (a file on the filesystem) to a URI object
 
     //for test
     public Trolley getTrolley() {
