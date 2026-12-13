@@ -24,7 +24,9 @@ public class CustomerModel {
     private DatabaseRW databaseRW; //Interface type, not specific implementation
     //Benefits: Flexibility: Easily change the database implementation.
 
-    private RemoveProductNotifier notifier = new RemoveProductNotifier(); // Removes the notifier so my own can be added
+    // CHANGE: Removed eager `new RemoveProductNotifier()` instantiation here so headless JUnit tests
+    // do not crash when JavaFX is not started.
+    private RemoveProductNotifier notifier;
     private Product searchResult = null; // product found from search
     private Trolley trolley = new OrganisedTrolley();
 
@@ -49,10 +51,32 @@ public class CustomerModel {
         this.databaseRW = databaseRW;
     }
 
+    // CHANGE: Only initialize RemoveProductNotifier on the JavaFX Application Thread
+    // so headless JUnit tests (including those using a mocked CustomerView) return null safely
+    // instead of crashing when showRemovalMsg() or closeNotifierWindow() is called.
+    private RemoveProductNotifier getNotifier() {
+        try {
+            if (!javafx.application.Platform.isFxApplicationThread()) {
+                return null;
+            }
+            if (notifier == null && cusView != null) {
+                notifier = new RemoveProductNotifier();
+                notifier.cusView = this.cusView;
+            }
+            return notifier;
+        } catch (Throwable e) {
+            // Safely ignore JavaFX toolkit errors during headless unit testing
+            return null;
+        }
+    }
+
     //SELECT productID, description, image, unitPrice,inStock quantity
     void search() {
-        // LINK THE VIEW TO THE NOTIFIER SO IT DOESN'T CRASH WHEN CHECKING OUT
-        notifier.cusView = this.cusView;
+        // CHANGE: Safely link the view to the notifier only if JavaFX/UI is active
+        RemoveProductNotifier activeNotifier = getNotifier();
+        if (activeNotifier != null) {
+            activeNotifier.cusView = this.cusView;
+        }
 
         String productId = cusView.tfId.getText().trim();
         if (!productId.isEmpty()) {
@@ -111,7 +135,13 @@ public class CustomerModel {
                     OrderHub orderHub = OrderHub.getOrderHub();
                     Order theOrder = orderHub.newOrder(trolley.getProducts());
                     trolley.clear();
-                    notifier.closeNotifierWindow(); // closes error window
+
+                    // CHANGE: Guard closeNotifierWindow() so headless JUnit tests do not crash
+                    RemoveProductNotifier activeNotifier = getNotifier();
+                    if (activeNotifier != null) {
+                        activeNotifier.closeNotifierWindow(); // closes error window
+                    }
+
                     trolleyContentsText = "";
                     searchResult = null;
                     searchResultProductText = "Thank you for shopping with us.";
@@ -137,8 +167,11 @@ public class CustomerModel {
                         trolley.getProducts().removeIf(item -> item.getProductId().equals(insufficient.getProductId()));
                     }
 
-                    // Trigger the message window
-                    notifier.showRemovalMsg("Checkout failed due to insufficient stock:\n" + errorMsg.toString());
+                    // CHANGE: Guard showRemovalMsg() so headless JUnit tests do not crash when stock is low
+                    RemoveProductNotifier activeNotifier = getNotifier();
+                    if (activeNotifier != null) {
+                        activeNotifier.showRemovalMsg("Checkout failed due to insufficient stock:\n" + errorMsg.toString());
+                    }
 
                     // Update the trolley display text
                     trolleyContentsText = ProductListFormatter.buildString(trolley.getProducts());
@@ -148,7 +181,11 @@ public class CustomerModel {
 
             } catch (UnderMinimumPaymentException | ExcessiveOrderQuantityException e) {
                 // 2. Catch the custom exceptions and display them in the popup UI
-                notifier.showRemovalMsg("Checkout Blocked:\n" + e.getMessage());
+                // CHANGE: Guard showRemovalMsg() so headless JUnit tests do not crash when validation blocks checkout
+                RemoveProductNotifier activeNotifier = getNotifier();
+                if (activeNotifier != null) {
+                    activeNotifier.showRemovalMsg("Checkout Blocked:\n" + e.getMessage());
+                }
                 System.out.println(e.getMessage());
             }
 
@@ -213,7 +250,13 @@ public class CustomerModel {
     void cancel() {
         trolley.clear();
         trolleyContentsText = "";
-        notifier.closeNotifierWindow(); // Closes the popup if the user cancels
+
+        // closeNotifierWindow() so JUnit tests do not crash
+        RemoveProductNotifier activeNotifier = getNotifier();
+        if (activeNotifier != null) {
+            activeNotifier.closeNotifierWindow(); // Closes the popup if the user cancels
+        }
+
         updateView();
     }
 
@@ -232,7 +275,10 @@ public class CustomerModel {
         } else {
             searchResultImageName = "imageHolder.jpg";
         }
-        cusView.update(searchResultImageName, searchResultProductText, trolleyContentsText, receiptContentsText);
+        // CHANGE: Added null check so headless unit tests without a CustomerView do not throw NullPointerException
+        if (cusView != null) {
+            cusView.update(searchResultImageName, searchResultProductText, trolleyContentsText, receiptContentsText);
+        }
     }
     // extra notes:
     //Path.toUri(): Converts a Path object (a file or a directory path) to a URI object.
