@@ -69,4 +69,39 @@ public class OrganisedTrolleyTest {
 
         assertTrue(trolley.getProducts().isEmpty());
     }
+
+    @Test
+    public void testPolymorphicBehaviourViaTrolleySupertype() {
+        // Check thatTrolley and OrganisedTrolley behave properly when stored as a parent Trolley type
+        Trolley baseTrolley = new Trolley();
+        Trolley organisedTrolley = new OrganisedTrolley();
+
+        Product usb1 = new Product("0008", "USB2 Drive", "0008.jpg", 7.99, 50);
+        Product tv = new Product("0001", "40 inch TV", "0001.jpg", 269.00, 20);
+        Product usb2 = new Product("0008", "USB2 Drive", "0008.jpg", 7.99, 50);
+
+        baseTrolley.addProduct(usb1);
+        baseTrolley.addProduct(tv);
+        baseTrolley.addProduct(usb2);
+
+        organisedTrolley.addProduct(usb1);
+        organisedTrolley.addProduct(tv);
+        organisedTrolley.addProduct(usb2);
+
+        // Trolley keeps duplicates in order
+        assertEquals(3, baseTrolley.getProducts().size());
+        assertEquals("0008", baseTrolley.getProducts().get(0).getProductId());
+
+        // OrganisedTrolley merges duplicates and sorts by ID even through a Trolley variable
+        assertEquals(2, organisedTrolley.getProducts().size());
+        assertEquals("0001", organisedTrolley.getProducts().get(0).getProductId());
+        assertEquals("0008", organisedTrolley.getProducts().get(1).getProductId());
+        assertEquals(2, organisedTrolley.getProducts().get(1).getOrderedQuantity());
+
+        // Make sure clear() still empties both trolleys
+        baseTrolley.clear();
+        organisedTrolley.clear();
+        assertTrue(baseTrolley.getProducts().isEmpty());
+        assertTrue(organisedTrolley.getProducts().isEmpty());
+    }
 }

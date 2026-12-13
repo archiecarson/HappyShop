@@ -22,10 +22,8 @@ import java.util.Map;
 public class CustomerModel {
     public CustomerView cusView; //part of MVC
     private DatabaseRW databaseRW; //Interface type, not specific implementation
-    //Benefits: Flexibility: Easily change the database implementation.
 
-    // CHANGE: Removed eager `new RemoveProductNotifier()` instantiation here so headless JUnit tests
-    // do not crash when JavaFX is not started.
+    // Removed `new RemoveProductNotifier()`
     private RemoveProductNotifier notifier;
     private Product searchResult = null; // product found from search
     private Trolley trolley = new OrganisedTrolley();
@@ -136,7 +134,7 @@ public class CustomerModel {
                     Order theOrder = orderHub.newOrder(trolley.getProducts());
                     trolley.clear();
 
-                    // CHANGE: Guard closeNotifierWindow() so headless JUnit tests do not crash
+                    // closeNotifierWindow() so JUnit tests do not crash
                     RemoveProductNotifier activeNotifier = getNotifier();
                     if (activeNotifier != null) {
                         activeNotifier.closeNotifierWindow(); // closes error window
@@ -167,7 +165,7 @@ public class CustomerModel {
                         trolley.getProducts().removeIf(item -> item.getProductId().equals(insufficient.getProductId()));
                     }
 
-                    // CHANGE: Guard showRemovalMsg() so headless JUnit tests do not crash when stock is low
+                    // showRemovalMsg() so JUnit tests do not crash when stock is low
                     RemoveProductNotifier activeNotifier = getNotifier();
                     if (activeNotifier != null) {
                         activeNotifier.showRemovalMsg("Checkout failed due to insufficient stock:\n" + errorMsg.toString());
@@ -181,7 +179,7 @@ public class CustomerModel {
 
             } catch (UnderMinimumPaymentException | ExcessiveOrderQuantityException e) {
                 // 2. Catch the custom exceptions and display them in the popup UI
-                // CHANGE: Guard showRemovalMsg() so headless JUnit tests do not crash when validation blocks checkout
+                // showRemovalMsg() so JUnit tests do not crash when validation blocks checkout
                 RemoveProductNotifier activeNotifier = getNotifier();
                 if (activeNotifier != null) {
                     activeNotifier.showRemovalMsg("Checkout Blocked:\n" + e.getMessage());
@@ -197,7 +195,7 @@ public class CustomerModel {
     }
 
     /**
-     * Groups products by their productId to optimize database queries and updates.
+     * Groups products by their productId to optimise database queries and updates.
      * By grouping products, we can check the stock for a given `productId` once, rather than repeatedly
      */
     private ArrayList<Product> groupProductsById(ArrayList<Product> proList) {
@@ -220,6 +218,7 @@ public class CustomerModel {
      * Checks the trolley against the shop's business rules before checkout.
      * Throws custom runtime exceptions if rules are violated.
      */
+    // REFACTOR: Removed temporary debug comments
     private void validateTrolley(Trolley trolley) {
         double totalPrice = 0.0;
 
@@ -227,8 +226,8 @@ public class CustomerModel {
             // Check Rule 1: Maximum quantity limit (50)
             if (p.getOrderedQuantity() > 50) {
                 throw new ExcessiveOrderQuantityException(
-                        "You cannot buy more than 50 of a single item"
-                                + p.getOrderedQuantity() + " units of " + p.getProductDescription() + "."
+                        "You cannot buy more than 50 of a single item ("
+                                + p.getOrderedQuantity() + " units of " + p.getProductDescription() + ")."
                 );
             }
 
@@ -236,10 +235,7 @@ public class CustomerModel {
             totalPrice += (p.getUnitPrice() * p.getOrderedQuantity());
         }
 
-        // TEMPORARY TEST OVERRIDE to add an item under £5
-        //totalPrice = 2.50;
-
-        // Check Rule 2: Minimum payment limit (£5)
+        // Check Rule 2: Minimum payment limit (£5.00)
         if (totalPrice < 5.0) {
             throw new UnderMinimumPaymentException(
                     String.format("Minimum order is £5.00. Your current total is only £%.2f.", totalPrice)
@@ -275,7 +271,7 @@ public class CustomerModel {
         } else {
             searchResultImageName = "imageHolder.jpg";
         }
-        // CHANGE: Added null check so headless unit tests without a CustomerView do not throw NullPointerException
+        // Added null check so headless unit tests without a CustomerView do not throw NullPointerException
         if (cusView != null) {
             cusView.update(searchResultImageName, searchResultProductText, trolleyContentsText, receiptContentsText);
         }

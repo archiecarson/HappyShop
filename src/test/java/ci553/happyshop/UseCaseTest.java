@@ -21,11 +21,9 @@ import static org.mockito.Mockito.mock;
  * "What Extra to Test in OOP".
  *
  * Notes:
- * - The test is written based on the provided HappyShop codebase.
- * - If you use this test with your own implementation,
- *   you may need to adjust it accordingly.
+ // Adjusted for OrganisedTrolley: checks productId instead of object reference equality
+ // since addProduct() stores a new copy of the Product.
  */
-
 public class UseCaseTest {
     @Test
     void testAddProductAndPlaceOrder() {
@@ -34,15 +32,17 @@ public class UseCaseTest {
 
         Product p = new Product("0001", "toast", "0003.jpg", 15.19, 100);
 
-        // Add to trolley and verify
+        // Add to trolley and verify by productId
         Trolley trolley = cusModel.getTrolley();
         trolley.addProduct(p);
 
-        assertTrue(trolley.getProducts().contains(p));
+        assertEquals(1, trolley.getProducts().size());
+        assertEquals("0001", trolley.getProducts().get(0).getProductId());
 
-        //mock CustomerView cause checkOut() internally calls updateView() → cusView.update()
+        // Mimics CustomerView
         CustomerView mockCusView = mock(CustomerView.class);
         cusModel.cusView = mockCusView;
+
         // Perform checkout
         cusModel.checkOut();
 
@@ -57,5 +57,4 @@ public class UseCaseTest {
         Map.Entry<Integer, OrderState> latestEntry = orderMap.lastEntry();
         assertEquals(OrderState.ORDERED, latestEntry.getValue());
     }
-
 }
